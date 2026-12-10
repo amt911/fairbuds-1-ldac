@@ -13,7 +13,12 @@
 
 #define CODEC_SBC     0x00
 #define CODEC_VENDOR  0xFF
-#define LDAC_SEP_ID   1   /* "priority" arg: SBC 2, AAC 3 in the stock; 1 stays inside any range the stock already uses */
+/* SEP priority (btif_a2dp_register's 5th argument; SDK: SBC 0, AAC 1, LHDC 2, LDAC 3; stock: SBC 2,
+ * AAC 3). When the earbuds start the configuration with no remembered codec (e.g. out of the case),
+ * FUN_0c0eef98 picks the remote SEP whose matching local SEP has the highest priority (vendor SEPs are
+ * matched by vendor and codec id, FUN_0c0edb80), falling back to the next one if that fails. With 1,
+ * AAC won and phones showed LDAC while playing AAC. 4: LDAC first. */
+#define LDAC_SEP_PRIORITY 4
 
 /* Sony LDAC codec information element: vendor 0x0000012D, codec 0x00AA, then
  * sampling frequency (0x20 44.1k, 0x10 48k, 0x08 88.2k, 0x04 96k, ...) and
@@ -79,7 +84,7 @@ void ldac_boot_hook(int dev)
     ldac_desc.flag_a = 1;
     /* Fails cleanly ("a2dp_register_sep no sep resource") if no slot is free: LDAC is then just
      * not advertised. 3 slots per stream, SBC+AAC use 2. */
-    stock_btif_a2dp_register(stream, 1, &ldac_desc, 0, LDAC_SEP_ID,
+    stock_btif_a2dp_register(stream, 1, &ldac_desc, 0, LDAC_SEP_PRIORITY,
                              (void *)((uintptr_t)stock_a2dp_callback | 1u));
 }
 
@@ -92,7 +97,7 @@ ldac_dbg_t ldac_dbg;       /* .bss in the RAM gap: zeroed at boot by ram_init */
 
 static ldac_dbg_ev_t *dbg_event(uint8_t hook, const uint8_t *codec)
 {
-    ldac_dbg_ev_t *ev = &ldac_dbg.ev[ldac_dbg.n_ev & 3];
+    ldac_dbg_ev_t *ev = &ldac_dbg.ev[ldac_dbg.n_ev & 7];
     const uint8_t *e;
     ldac_dbg.ver = LDAC_DBG_VER;
     ldac_dbg.n_ev++;
@@ -116,22 +121,23 @@ void ldac_cfg_apply(const uint8_t *codec, uint8_t *ctx, uint32_t hook)
         return;
     }
     __builtin_memcpy(&e, codec + 2, sizeof e);
-    uint8_t fs;
-    if (codec[0] == CODEC_VENDOR && codec[1] == 0) {
-        /* Empty vendor codec struct: the stack does not copy vendor codec information on an AVDTP
-         * reconfigure (H2) nor on the open that follows an earbud-initiated configuration (H5)
-         * (black box, 2026-11-20). Our LDAC endpoint is the only vendor one we register, so this
-         * is LDAC: use the last known rate; if the phone picked another one, the decoder sees it in
-         * the frame headers and restarts the player at that rate (ldac_store). */
+    if (codec[0] != CODEC_VENDOR)
+        return;                                   /* AAC and others: stock behaviour */
+    /* Our LDAC endpoint is the only vendor one we register, so a vendor codec event is LDAC. Its
+     * codec bytes are often missing: the stack does not copy vendor codec information on an AVDTP
+     * reconfigure (H2) nor on the open after an earbud-initiated configuration (H5), and the TWS
+     * takeover's mock open (FUN_0c0c07a8: earbud with low battery hands over) passes an
+     * uninitialised length (black box, 2026-11-20). Without valid bytes use the last known rate
+     * (also learnt by the decoder on both earbuds); if the phone picked another one, the decoder
+     * sees it in the frame headers and restarts the player at that rate (ldac_store). */
+    uint8_t fs = 0;
+    if (codec[1] >= 8 && codec[1] <= 32 && e && is_sony_ldac(e))
+        fs = e[6] & (LDAC_FS_44100 | LDAC_FS_48000);
+    if (fs == LDAC_FS_44100 || fs == LDAC_FS_48000) {
+        ev->applied = 1;
+    } else {
         fs = ldac_fs_hint ? ldac_fs_hint : LDAC_FS_48000;
         ev->applied = 2;
-    } else {
-        if (codec[1] < 8 || !is_sony_ldac(e))
-            return;                               /* unknown vendor codec: stock behaviour */
-        fs = e[6] & (LDAC_FS_44100 | LDAC_FS_48000);
-        if (fs != LDAC_FS_44100 && fs != LDAC_FS_48000)
-            return;                               /* not a configuration we advertised */
-        ev->applied = 1;
     }
     ldac_fs_hint = fs;
     ctx[0x3f] = fs;          /* SBC sample-rate flag encoding happens to match LDAC's */
@@ -154,6 +160,26 @@ int ldac_set_ctx_rate(uint32_t rate)
     ctx[0x3f] = fs;
     ldac_fs_hint = fs;
     return 1;
+}
+
+void ldac_note_init(uint32_t rate, uint8_t pool)
+{
+    ldac_dbg_ev_t *ev = &ldac_dbg.ev[ldac_dbg.n_ev & 7];
+    ldac_dbg.ver = LDAC_DBG_VER;
+    ldac_dbg.n_ev++;
+    ev->hook = 9;
+    ev->type = CODEC_VENDOR;
+    ev->len = 0;
+    ev->applied = pool;
+    for (int i = 0; i < 8; i++) ev->e[i] = i < 4 ? (uint8_t)(rate >> (8 * i)) : 0;
+    if (rate == 44100) ldac_fs_hint = LDAC_FS_44100;
+    else if (rate == 48000) ldac_fs_hint = LDAC_FS_48000;
+}
+
+/* H4, AAC branch (from hooks_asm.S): black box only. */
+void ldac_dbg_cfginit_aac(const uint8_t *remote)
+{
+    dbg_event(4, remote);
 }
 
 /* H4 (from hooks_asm.S): the earbud initiates the configuration and the remote SEP is a vendor
@@ -215,8 +241,8 @@ void ldac_dbg_request(const uint8_t *pkt, uint32_t len)
     __builtin_memcpy(&tx, (const void *)(OTA_ENV + 0x98), sizeof tx);
     if (!tx)
         return;
-    uint8_t buf[2 + sizeof(ldac_stats_t)] __attribute__((aligned(4)));
-    _Static_assert(sizeof(ldac_stats_t) >= sizeof(ldac_dbg_t), "reply buffer");
+    uint8_t buf[2 + (sizeof(ldac_stats_t) > sizeof(ldac_dbg_t) ? sizeof(ldac_stats_t) : sizeof(ldac_dbg_t))]
+        __attribute__((aligned(4)));
     if (pkt[4] == 'D') {                         /* black box */
         const uint8_t *d = (const uint8_t *)&ldac_dbg;
         buf[0] = 0xA7;
@@ -236,5 +262,5 @@ void ldac_dbg_request(const uint8_t *pkt, uint32_t len)
         buf[2] = ldac_swap_mode;
         buf[3] = ldac_cfg_flag;
     }
-    tx(buf, s ? sizeof buf : 4);
+    tx(buf, s ? 2 + sizeof(ldac_stats_t) : 4);
 }

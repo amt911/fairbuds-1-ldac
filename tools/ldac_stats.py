@@ -20,7 +20,7 @@ SIZE = 120
 assert struct.calcsize(FMT) == SIZE and len(FIELDS) == len(struct.unpack(FMT, bytes(SIZE)))
 
 
-DBG_SIZE = 76
+DBG_SIZE = 124
 
 
 def parse_debug(reply):
@@ -29,16 +29,19 @@ def parse_debug(reply):
         raise ValueError(f"bad debug reply {reply[:8].hex()}")
     b = reply[2:2 + DBG_SIZE]
     ver, n_ev = b[0], b[1]
-    bad_hdr = b[2:6]
     evs = []
-    for i in range(4):
+    for i in range(8):
         e = b[8 + 12 * i: 20 + 12 * i]
-        evs.append({"hook": e[0], "type": e[1], "len": e[2], "applied": e[3], "elements": e[4:12].hex()})
-    init_fs = struct.unpack_from("<2I", b, 56)
-    prev = struct.unpack_from("<3I", b, 64)
-    order = [evs[(n_ev - 1 - k) & 3] for k in range(min(n_ev, 4))]      # newest first
-    return {"ver": ver, "n_ev": n_ev, "events_newest_first": order, "bad_hdr": bad_hdr.hex(),
-            "init_fs_last_prev": init_fs, "prev_frames": prev[0], "prev_bad": prev[1], "prev_underflows": prev[2]}
+        ev = {"hook": e[0], "type": e[1], "len": e[2], "applied": e[3], "elements": e[4:12].hex()}
+        if e[0] == 9:
+            ev = {"hook": 9, "decoder_init_rate": int.from_bytes(e[4:8], "little"), "pool": e[3]}
+        evs.append(ev)
+    init_fs = struct.unpack_from("<2I", b, 104)
+    prev = struct.unpack_from("<3I", b, 112)
+    order = [evs[(n_ev - 1 - k) & 7] for k in range(min(n_ev, 8))]      # newest first
+    return {"ver": ver, "n_ev": n_ev, "events_newest_first": order, "bad_hdr": b[2:6].hex(),
+            "rate_fixes": b[6], "frame_rate_id": b[7], "init_fs_last_prev": init_fs,
+            "prev_frames": prev[0], "prev_bad": prev[1], "prev_underflows": prev[2]}
 
 
 def parse(reply):

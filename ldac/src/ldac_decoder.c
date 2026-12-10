@@ -251,6 +251,7 @@ static int ldac_init(out_cfg_t *cfg, void *context)
     g_inits++;
     ldac_dbg.init_fs[1] = ldac_dbg.init_fs[0];
     ldac_dbg.init_fs[0] = cfg->sample_rate;
+    ldac_note_init(cfg->sample_rate, 0);
     g_pool = POOL_NONE;
     g_ctx = context;
     if (*(uint16_t *)(g_ctx + 0x16) == 0)          /* written by a2dp_audio_init just before us */

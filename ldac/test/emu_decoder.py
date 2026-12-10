@@ -333,6 +333,8 @@ def main():
         sys_before, heap_before = fw.sys, sum(fw.live.values())
         fw.sysfreq = None
         check(fw.call(init, CFG, CTX) == 0, f"{sr}: init returns 0")
+        hint = fw.u.mem_read(S["ldac_fs_hint"], 1)[0]
+        check(hint == (0x20 if sr == 44100 else 0x10), f"{sr}: decoder init teaches the rate hint ({hint:#x})")
         want_freq = (0x1E, 8)                      # own sysfreq user, top level
         check(fw.sysfreq == want_freq, f"{sr}: sysfreq request {fw.sysfreq} (want {want_freq})")
         print(f"   syspool calls by init: {fw.sys_calls}, heap blocks live after init: {len(fw.live)}")
@@ -416,7 +418,7 @@ def main():
         st_end = stats(fw, S)
         fw.call(deinit)
         check(fw.sysfreq == (0x1E, 0), f"{sr}: sysfreq released at deinit ({fw.sysfreq})")
-        bb = struct.unpack_from("<2I3I", bytes(fw.u.mem_read(S["ldac_dbg"] + 56, 20)))
+        bb = struct.unpack_from("<2I3I", bytes(fw.u.mem_read(S["ldac_dbg"] + 104, 20)))
         check(bb[0] == sr and bb[2] == st_end["frames"] and bb[3] == st_end["bad_frames"] == 0 and bb[4] == st_end["underflows"],
               f"{sr}: black box init_fs {bb[:2]} prev frames/bad/underflows {bb[2:]} vs {st_end['frames']}/{st_end['bad_frames']}/{st_end['underflows']}")
         fw.misalign = False

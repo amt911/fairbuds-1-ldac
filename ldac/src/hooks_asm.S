@@ -36,6 +36,10 @@ ldac_cfg_hook:
 ldac_cfginit_hook:
     cmp     r3, #2
     bne     1f
+    push    {r0-r3, r12, lr}
+    mov     r0, r2                  /* black box: the earbud is configuring AAC */
+    bl      ldac_dbg_cfginit_aac
+    pop     {r0-r3, r12, lr}
     add     lr, lr, #2
     bx      lr
 1:  push    {r0-r3, r12, lr}
