@@ -13,7 +13,12 @@
 
 #define CODEC_SBC     0x00
 #define CODEC_VENDOR  0xFF
-#define LDAC_SEP_ID   1   /* "priority" arg: SBC 2, AAC 3 in the stock; 1 stays inside any range the stock already uses */
+/* SEP priority (btif_a2dp_register's 5th argument; SDK: SBC 0, AAC 1, LHDC 2, LDAC 3; stock: SBC 2,
+ * AAC 3). When the earbuds start the configuration with no remembered codec (e.g. out of the case),
+ * FUN_0c0eef98 picks the remote SEP whose matching local SEP has the highest priority (vendor SEPs are
+ * matched by vendor and codec id, FUN_0c0edb80), falling back to the next one if that fails. With 1,
+ * AAC won and phones showed LDAC while playing AAC. 4: LDAC first. */
+#define LDAC_SEP_PRIORITY 4
 
 /* Sony LDAC codec information element: vendor 0x0000012D, codec 0x00AA, then
  * sampling frequency (0x20 44.1k, 0x10 48k, 0x08 88.2k, 0x04 96k, ...) and
@@ -79,7 +84,7 @@ void ldac_boot_hook(int dev)
     ldac_desc.flag_a = 1;
     /* Fails cleanly ("a2dp_register_sep no sep resource") if no slot is free: LDAC is then just
      * not advertised. 3 slots per stream, SBC+AAC use 2. */
-    stock_btif_a2dp_register(stream, 1, &ldac_desc, 0, LDAC_SEP_ID,
+    stock_btif_a2dp_register(stream, 1, &ldac_desc, 0, LDAC_SEP_PRIORITY,
                              (void *)((uintptr_t)stock_a2dp_callback | 1u));
 }
 

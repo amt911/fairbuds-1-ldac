@@ -43,4 +43,5 @@ variant "rate restarts not capped"      's/^            if (g_rate_fixes < RATE_
 variant "vendor event without valid bytes ignored" 's/^        fs = ldac_fs_hint ? ldac_fs_hint : LDAC_FS_48000;$/        if (ldac_fs_hint != 0xEE) return;/' hooks.c
 variant "decoder init does not teach the rate" 's/^    ldac_note_init(cfg->sample_rate, 0);$/    ;/'
 variant "H4 does not set the rate hint"   's/^    ldac_fs_hint = out\[6\];.*$/    ;/' hooks.c
+variant "LDAC SEP priority below AAC"   's/^#define LDAC_SEP_PRIORITY 4$/#define LDAC_SEP_PRIORITY 1/' hooks.c
 [[ $missed == 0 ]] && echo "all decoder sabotages caught" || { echo "SOME DECODER SABOTAGE MISSED"; exit 1; }

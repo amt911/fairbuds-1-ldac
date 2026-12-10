@@ -629,3 +629,17 @@ RAM, o más frecuencia.
   "OneUI dice LDAC pero suena AAC" al sacar del estuche), y un evento por cada init del decoder.
 - Tests: emu_hooks (incluye apertura simulada con longitud basura y H4-AAC), emu_decoder; sabotajes
   21/21 del decoder y 9/9 de ganchos.
+
+## v7l: al sacar del estuche, AAC en vez de LDAC (2026-12-10, estático, pendiente de probar)
+
+- Síntoma: al sacar los cascos del estuche, One UI muestra LDAC pero suena AAC; hay que desactivar y
+  activar LDAC.
+- Cuando el casco inicia la configuración tras el discover (`FUN_0c0f0c60`): primero el códec
+  recordado de la conexión (`FUN_0c0eedfc`, `conn+100` / `conn+0x21`); si no hay (arranque desde el
+  estuche), `FUN_0c0eef98(conn, remotos, umbral)` elige el SEP remoto cuyo SEP local emparejado tiene la
+  **mayor prioridad** (byte `+4` de la ranura, 5.º argumento de `btif_a2dp_register`) por debajo del
+  umbral, y si la configuración falla prueba el siguiente. Los SEP de fabricante se emparejan por
+  fabricante + códec (`FUN_0c0edb80`: LHDC, LDAC `2D 01 00 00 AA 00`, Samsung Scalable
+  `75 00 00 00 03 01`, otro), no solo por tipo.
+- Prioridades: stock SBC 2, AAC 3; el SDK usa SBC 0, AAC 1, LHDC 2, LDAC 3. Registrábamos LDAC con 1 →
+  ganaba AAC. v7l: LDAC 4.

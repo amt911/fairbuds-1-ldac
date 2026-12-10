@@ -160,7 +160,7 @@ def test_h1(e, S):
             r, stack = reg[0][1], reg[0][2]
             check(r[0] == 0x20100000 + dev * 0x100 and r[1] == 1 and r[3] == 0,
                   f"H1 dev{dev}: register(stream, 1, desc, 0) args {[hex(x) for x in r]}")
-            check(stack == (1, 0x0C0BFBC9), f"H1 dev{dev}: priority 1, cb 0x0C0BFBC9 on stack: {stack}")
+            check(stack == (4, 0x0C0BFBC9), f"H1 dev{dev}: priority 4 (above AAC 3), cb 0x0C0BFBC9 on stack: {stack}")
             check(GAP[0] <= r[2] < GAP[1], f"H1 dev{dev}: descriptor in the RAM gap ({r[2]:#x})")
             d = e.rd(r[2], 12)
             caps = struct.unpack_from("<I", d, 2)[0]
