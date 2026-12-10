@@ -630,7 +630,7 @@ RAM, o más frecuencia.
 - Tests: emu_hooks (incluye apertura simulada con longitud basura y H4-AAC), emu_decoder; sabotajes
   21/21 del decoder y 9/9 de ganchos.
 
-## v7l: al sacar del estuche, AAC en vez de LDAC (2026-12-10, estático, pendiente de probar)
+## v7l: al sacar del estuche, AAC en vez de LDAC (2026-12-10, confirmado en los cascos)
 
 - Síntoma: al sacar los cascos del estuche, One UI muestra LDAC pero suena AAC; hay que desactivar y
   activar LDAC.
@@ -643,3 +643,6 @@ RAM, o más frecuencia.
   `75 00 00 00 03 01`, otro), no solo por tipo.
 - Prioridades: stock SBC 2, AAC 3; el SDK usa SBC 0, AAC 1, LHDC 2, LDAC 3. Registrábamos LDAC con 1 →
   ganaba AAC. v7l: LDAC 4.
+- Prueba con v7l en un S25 Ultra: tras meter y sacar del estuche, conecta en LDAC sin tocar el ajuste.
+  Con el PC, la caja negra muestra la configuración que inician los cascos (hook 4) eligiendo LDAC a
+  48 kHz. Pendiente aún: el corte con batería baja (TWS takeover, v7k).
