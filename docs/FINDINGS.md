@@ -613,3 +613,19 @@ RAM, o más frecuencia.
   mismos bitrates a 96 que a 48 kHz, así que a 96 kHz gasta bits en un ancho de banda que los
   auriculares no reproducen; y los móviles eligen por defecto la frecuencia más alta anunciada, con lo
   que anunciar 96 kHz empeoraría el uso normal (más CPU y batería, calidad útil igual o peor).
+
+## v7k: cambio de rol TWS y caja negra v2 (2026-12-10, pendiente de probar en los cascos)
+
+- Problema del usuario: con poca batería en el derecho, en LDAC, se cortó la música de ese lado (sin
+  aviso de batería); al quitar y poner LDAC en el móvil volvió.
+- `FUN_0c0c07a8` (traza `::A2DP_EVENT_STREAM_OPEN mock codec_type`): cuando un casco hereda el stream
+  (cambio de rol TWS), simula una apertura 0x1f con un struct de códec en la pila: tipo =
+  `ctx+0x4a` (0xFF), bytes = configuración guardada del stream (vacía para fabricante) y **longitud
+  sin inicializar**. H5 no aplicaba LDAC → contexto SBC → LDAC decodificado como SBC → silencio.
+- v7k: todo evento de fabricante es LDAC (único endpoint de fabricante registrado); sin bytes LDAC
+  válidos usa la frecuencia conocida, que ahora también memoriza cada decoder al iniciarse (ambos
+  cascos, `ldac_note_init`); el autoarreglo por cabecera de frame cubre el resto.
+- Caja negra v2 (124 B): 8 eventos, H4 también registra cuando el casco configura AAC (problema
+  "OneUI dice LDAC pero suena AAC" al sacar del estuche), y un evento por cada init del decoder.
+- Tests: emu_hooks (incluye apertura simulada con longitud basura y H4-AAC), emu_decoder; sabotajes
+  21/21 del decoder y 9/9 de ganchos.

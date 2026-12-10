@@ -40,6 +40,7 @@ variant "dest_packet_mut left at 0"     's/^        \*(uint16_t \*)(g_ctx + 0x16
 variant "black box init rate not recorded" 's/^    ldac_dbg.init_fs\[0\] = cfg->sample_rate;$/    ;/'
 variant "rate mismatch ignored"         's/^        } else if (rate) {$/        } else if (rate \&\& 0) {/'
 variant "rate restarts not capped"      's/^            if (g_rate_fixes < RATE_FIX_MAX \&\& ldac_set_ctx_rate(rate)) {$/            if (ldac_set_ctx_rate(rate)) {/'
-variant "empty vendor codec struct ignored" 's/^    if (codec\[0\] == CODEC_VENDOR \&\& codec\[1\] == 0) {$/    if (codec[0] == CODEC_VENDOR \&\& codec[1] == 0xEE) {/' hooks.c
+variant "vendor event without valid bytes ignored" 's/^        fs = ldac_fs_hint ? ldac_fs_hint : LDAC_FS_48000;$/        if (ldac_fs_hint != 0xEE) return;/' hooks.c
+variant "decoder init does not teach the rate" 's/^    ldac_note_init(cfg->sample_rate, 0);$/    ;/'
 variant "H4 does not set the rate hint"   's/^    ldac_fs_hint = out\[6\];.*$/    ;/' hooks.c
 [[ $missed == 0 ]] && echo "all decoder sabotages caught" || { echo "SOME DECODER SABOTAGE MISSED"; exit 1; }

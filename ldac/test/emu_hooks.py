@@ -120,8 +120,17 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "../
 from ldac_stats import parse_debug  # noqa: E402
 
 
+DBG = 124
+
+
 def dbg(e, S):
-    return parse_debug(bytes([0xA7, 76]) + e.rd(S["ldac_dbg"], 76))
+    return parse_debug(bytes([0xA7, DBG]) + e.rd(S["ldac_dbg"], DBG))
+
+
+def ldac_applied(elems):
+    """What ldac_cfg_apply records for a vendor codec: 1 valid LDAC 44.1/48 bytes, else 2 (known rate)."""
+    ok = len(elems) >= 8 and elems[:6] == bytes.fromhex("2d010000aa00") and (elems[6] & 0x30) in (0x10, 0x20)
+    return 1 if ok else 2
 
 
 def check_event(e, S, n0, name, hook, elems, applied):
@@ -192,8 +201,9 @@ def test_h2(e, S):
         ("LDAC 48k", 0xFF, bytes.fromhex("2d010000aa001001"), 0x0C0C0318, (0xFF, 0x10, 0x10, 2)),
         ("LDAC 44.1k", 0xFF, bytes.fromhex("2d010000aa002001"), 0x0C0C0318, (0xFF, 0x20, 0x10, 2)),
         ("LDAC reconfigure, empty codec struct (hint 44.1k)", 0xFF, b"", 0x0C0C0318, (0xFF, 0x20, 0x10, 2)),
-        ("LDAC 96k (not advertised)", 0xFF, bytes.fromhex("2d010000aa000401"), 0x0C0C0318, None),
-        ("aptX vendor", 0xFF, bytes.fromhex("4f0000000100ff"), 0x0C0C0318, None),
+        # any vendor event is our LDAC endpoint: invalid bytes -> the known rate (hint 44.1k here)
+        ("LDAC 96k (not advertised) -> known rate", 0xFF, bytes.fromhex("2d010000aa000401"), 0x0C0C0318, (0xFF, 0x20, 0x10, 2)),
+        ("vendor bytes not LDAC -> known rate", 0xFF, bytes.fromhex("4f0000000100ff"), 0x0C0C0318, (0xFF, 0x20, 0x10, 2)),
         ("SBC", 0x00, bytes.fromhex("3fff0235"), 0x0C0C0280, None),
         ("codec 4", 0x04, bytes.fromhex("01020304"), 0x0C0C0318, None),
     ]
@@ -205,12 +215,12 @@ def test_h2(e, S):
         codec_struct(e, cs, ctype, elems, el)
         regs = list(SENT)
         regs[3], regs[4], regs[8] = cs, ctx, ctype
-        if ctype == 0xFF and not elems:
+        if ctype == 0xFF:
             e.wr(S["ldac_fs_hint"], b"\x20")
         n0 = dbg(e, S)["n_ev"]
         pc, err = e.run(SITES["H2"], [0x0C0C0318, 0x0C0C0280], regs)
         if ctype in (0x00, 0xFF):        # the hook only looks at SBC and vendor codecs
-            check_event(e, S, n0, f"H2 {name}", 2, elems, (2 if not elems else 1) if want else 0)
+            check_event(e, S, n0, f"H2 {name}", 2, elems, ldac_applied(elems) if ctype == 0xFF else 0)
         else:
             check(dbg(e, S)["n_ev"] == n0, f"H2 {name}: no black box event")
         check(err is None and pc == want_pc, f"H2 {name}: resumes at {want_pc:#x} (got {pc}, {err})")
@@ -236,7 +246,7 @@ def test_h4(e, S):
     print("H4 config-init hook")
     rem, rel, cfg, buf = 0x20102000, 0x20102100, 0x20102200, 0x20102300
     cases = [
-        ("AAC", 2, None, 0x0C0C00B2, None),
+        ("AAC", 2, "8000848200000000", 0x0C0C00B2, None),
         ("LDAC remote 44.1/48/88/96 all modes", 0xFF, "2d010000aa003c07", 0x0C0C0318, "2d010000aa001001"),
         ("LDAC remote 44.1 only", 0xFF, "2d010000aa002007", 0x0C0C0318, "2d010000aa002001"),
         ("LDAC remote 96k only", 0xFF, "2d010000aa000407", 0x0C0C0318, None),
@@ -253,6 +263,8 @@ def test_h4(e, S):
         regs[2], regs[3], regs[8] = rem, ctype, cfg
         n0 = dbg(e, S)["n_ev"]
         pc, err = e.run(SITES["H4"], [0x0C0C0318, 0x0C0C00B2], regs)
+        if ctype == 2:                    # AAC: black box only
+            check_event(e, S, n0, f"H4 {name}", 4, bytes.fromhex(elems), 0)
         if ctype == 0xFF:                 # vendor codecs reach ldac_cfginit_apply
             check_event(e, S, n0, f"H4 {name}", 4, bytes.fromhex(elems) if isinstance(elems, str) else elems,
                         bytes.fromhex(want_buf)[6] if want_buf else 0)
@@ -282,19 +294,25 @@ def test_h5(e, S):
         ("LDAC 44.1k open (ev 1f)", 0x1F, 0xFF, "2d010000aa002001", 0x0C0BFCB0, (0xFF, 0x20, 0x10, 2)),
         ("LDAC open, empty codec struct (hint 48k)", 2, 0xFF, "", 0x0C0C05FC, (0xFF, 0x10, 0x10, 2)),
         ("SBC open (ev 2)", 2, 0x00, "3fff0235", 0x0C0C05FC, None),
-        ("aptX open (ev 2)", 2, 0xFF, "4f0000000100ff", 0x0C0C05FC, None),
+        ("vendor bytes not LDAC (ev 2) -> known rate", 2, 0xFF, "4f0000000100ff", 0x0C0C05FC, (0xFF, 0x10, 0x10, 2)),
+        # TWS takeover (FUN_0c0c07a8): mock open 0x1f whose codec length byte is uninitialised
+        ("TWS takeover mock open, garbage length", 0x1F, 0xFF, "2d010000aa002001", 0x0C0BFCB0, (0xFF, 0x10, 0x10, 2)),
     ]
     for name, event, ctype, elems, want_pc, want in cases:
         e.wr(ctx + 0x3f, stock_sbc_written)
         codec_struct(e, cs, ctype, bytes.fromhex(elems), el)
+        if "garbage length" in name:
+            e.wr(cs + 1, b"\x99")
         e.wr(ev, bytes([event]) + b"\0" * 11 + struct.pack("<I", cs))
         regs = list(SENT)
         regs[4], regs[5] = ctx, ev
-        if ctype == 0xFF and not elems:
+        if ctype == 0xFF:
             e.wr(S["ldac_fs_hint"], b"\x10")
         n0 = dbg(e, S)["n_ev"]
         pc, err = e.run(SITES["H5"], [0x0C0C05FC, 0x0C0BFCB0], regs)
-        check_event(e, S, n0, f"H5 {name}", 5, bytes.fromhex(elems), (2 if not elems else 1) if want else 0)
+        el_b = bytes.fromhex(elems)
+        check_event(e, S, n0, f"H5 {name}", 5, el_b,
+                    (2 if "garbage length" in name else ldac_applied(el_b)) if ctype == 0xFF else 0)
         check(err is None and pc == want_pc, f"H5 {name}: resumes at {want_pc:#x} (got {pc}, {err})")
         r = e.regs()
         check(r[3] == event, f"H5 {name}: r3 = event byte ({r[3]:#x})")
@@ -350,7 +368,7 @@ def test_h6(e, S):
     want = bytes([0xA6, 120]) + stats[:2] + bytes([2, 1]) + stats[4:]
     check(pc == DEFAULT and sent == [want], f"H6 stream: reply {[x[:8].hex() for x in sent]}")
     pc, err, _ = run(0xA5, magic=b"BESD")
-    want = bytes([0xA7, 76]) + e.rd(S["ldac_dbg"], 76)
+    want = bytes([0xA7, DBG]) + e.rd(S["ldac_dbg"], DBG)
     check(pc == DEFAULT and sent == [want], f"H6 black box: reply {[x[:8].hex() for x in sent]}")
     for label, kw in (("wrong magic", {"magic": b"BESX"}), ("role 3", {"role": 3}), ("TLV mode", {"tlv": 1})):
         pc, err, _ = run(0xA5, **kw)
@@ -374,6 +392,8 @@ def test_h3(e, S):
         e.wr(src, pattern)
         e.wr(dst, b"\xee" * 0x70)
         e.wr(ctx + 0x4a, bytes([codec]))
+        if "ldac_cfg_flag" in S:          # as the stream's open (H5) leaves it: SBC clears it
+            e.wr(S["ldac_cfg_flag"], bytes([1 if codec == 0xFF else 0]))
         regs = list(SENT)
         regs[0], regs[1], regs[2] = dst, src, 0x70
         pc, err = e.run(SITES["H3"], [SITES["H3"] + 4], regs)
